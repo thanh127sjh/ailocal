@@ -1,0 +1,26 @@
+# Build & IDE
+*.iml
+.gradle/
+.idea/
+local.properties
+android-app/build/
+android-app/app/build/
+android-app/.gradle/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Python & Colab artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.tflite
+*.h5
+*.keras
+datasets/
+*.zip
+*.tar.gz
+*.log
+.DS_Store

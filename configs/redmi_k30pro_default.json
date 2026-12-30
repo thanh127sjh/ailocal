@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "deviceProfile": "Redmi_K30_Pro_Zoom_SM8250_Android12",
+  "targetPackage": "com.chillyroom.skp.vn",
+  "targetLauncher": "com.chillyroom.skp.vn/com.chillyroomsdk.sdkbridge.privacy.BasePrivacyActivity",
+  "externalBaseDir": "/storage/emulated/0/Documents/SKP_AI",
+  "modelFileName": "combat_policy.tflite",
+  "captureWidth": 480,
+  "captureHeight": 216,
+  "modelInputWidth": 224,
+  "modelInputHeight": 128,
+  "frameStackSize": 4,
+  "inputDevices": {
+    "touchDevice": "/dev/input/event4",
+    "volDownDevice": "/dev/input/event1",
+    "volUpDevice": "/dev/input/event5",
+    "rawMaxX": 1079,
+    "rawMaxY": 2399
+  },
+  "controls": {
+    "joystick": { "x": 0.145, "y": 0.745, "radius": 0.085 },
+    "attack": { "x": 0.875, "y": 0.775, "radius": 0.055 },
+    "skill1": { "x": 0.765, "y": 0.840, "radius": 0.038 },
+    "skill2": { "x": 0.780, "y": 0.675, "radius": 0.038 },
+    "skill3": { "x": 0.855, "y": 0.565, "radius": 0.038 },
+    "skill4": { "x": 0.935, "y": 0.595, "radius": 0.038 },
+    "dash": { "x": 0.710, "y": 0.765, "radius": 0.036 },
+    "hpPotion": { "x": 0.640, "y": 0.875, "radius": 0.032 },
+    "mpPotion": { "x": 0.695, "y": 0.875, "radius": 0.032 },
+    "interact": { "x": 0.875, "y": 0.775, "radius": 0.055 },
+    "swapPage": { "x": 0.945, "y": 0.745, "radius": 0.030 },
+    "deathReturnTown": { "x": 0.360, "y": 0.760, "radius": 0.050 },
+    "reconnectConfirm": { "x": 0.500, "y": 0.640, "radius": 0.050 },
+    "stageClearReturn": { "x": 0.500, "y": 0.820, "radius": 0.055 },
+    "mapEnterButton": { "x": 0.810, "y": 0.845, "radius": 0.055 },
+    "bagBulkWhiteBlue": { "x": 0.280, "y": 0.860, "radius": 0.035 },
+    "bagDismantleConfirm": { "x": 0.800, "y": 0.860, "radius": 0.045 }
+  },
+  "forbiddenRects": [
+    {
+      "name": "gem_revive_button_guard",
+      "left": 0.530,
+      "top": 0.670,
+      "right": 0.760,
+      "bottom": 0.840
+    }
+  ],
+  "rois": {
+    "hpBar": { "left": 0.070, "top": 0.048, "right": 0.225, "bottom": 0.072 },
+    "mpBar": { "left": 0.070, "top": 0.076, "right": 0.205, "bottom": 0.096 },
+    "minimap": { "left": 0.825, "top": 0.035, "right": 0.975, "bottom": 0.295 },
+    "combatArea": { "left": 0.080, "top": 0.120, "right": 0.920, "bottom": 0.860 },
+    "lootArea": { "left": 0.120, "top": 0.140, "right": 0.880, "bottom": 0.840 },
+    "deathDialog": { "left": 0.300, "top": 0.240, "right": 0.700, "bottom": 0.440 },
+    "bagFullBadge": { "left": 0.720, "top": 0.030, "right": 0.810, "bottom": 0.130 }
+  },
+  "hsvRanges": {
+    "hpRedLow": { "hMin": 0, "sMin": 120, "vMin": 100, "hMax": 12, "sMax": 255, "vMax": 255 },
+    "hpRedHigh": { "hMin": 168, "sMin": 120, "vMin": 100, "hMax": 179, "sMax": 255, "vMax": 255 },
+    "mpBlue": { "hMin": 95, "sMin": 110, "vMin": 90, "hMax": 130, "sMax": 255, "vMax": 255 },
+    "enemyBarRed": { "hMin": 0, "sMin": 160, "vMin": 140, "hMax": 8, "sMax": 255, "vMax": 255 },
+    "lootLegendaryOrange": { "hMin": 12, "sMin": 175, "vMin": 180, "hMax": 25, "sMax": 255, "vMax": 255 },
+    "lootInsaneRed": { "hMin": 170, "sMin": 185, "vMin": 170, "hMax": 179, "sMax": 255, "vMax": 255 },
+    "lootCardGold": { "hMin": 24, "sMin": 150, "vMin": 195, "hMax": 34, "sMax": 255, "vMax": 255 },
+    "lootChestCyan": { "hMin": 84, "sMin": 120, "vMin": 170, "hMax": 102, "sMax": 255, "vMax": 255 },
+    "minimapPlayer": { "hMin": 50, "sMin": 120, "vMin": 180, "hMax": 85, "sMax": 255, "vMax": 255 },
+    "minimapPortal": { "hMin": 125, "sMin": 120, "vMin": 160, "hMax": 155, "sMax": 255, "vMax": 255 },
+    "minimapBoss": { "hMin": 0, "sMin": 160, "vMin": 160, "hMax": 10, "sMax": 255, "vMax": 255 }
+  },
+  "farmTarget": {
+    "targetMaps": [
+      { "name": "Map_1", "mapPinX": 0.420, "mapPinY": 0.460 },
+      { "name": "Map_2", "mapPinX": 0.560, "mapPinY": 0.520 }
+    ],
+    "dismantlePurple": false,
+    "runsBeforeTownBagCheck": 4,
+    "lootPickupTimeoutMs": 4000,
+    "lootConfirmFrames": 3
+  },
+  "safety": {
+    "hpPotionThreshold": 0.45,
+    "mpPotionThreshold": 0.25,
+    "potionCooldownMs": 1400,
+    "stuckTimeMs": 1500,
+    "stuckMovementThresholdPx": 2.5,
+    "unstickDurationMs": 650
+  },
+  "humanizer": {
+    "joystickEmaAlpha": 0.35,
+    "tapJitterSigmaPx": 6.0,
+    "tapJitterMaxPx": 12.0,
+    "tapHoldMinMs": 45,
+    "tapHoldMaxMs": 95,
+    "microBreakMinRuns": 3,
+    "microBreakMaxRuns": 5,
+    "microBreakMinSec": 20,
+    "microBreakMaxSec": 90,
+    "longBreakEveryMin": 50,
+    "longBreakMinSec": 300,
+    "longBreakMaxSec": 480
+  },
+  "overnight": {
+    "targetFpsNormal": 15,
+    "targetFpsWarm": 10,
+    "warmTempC": 39.0,
+    "cooldownPauseTempC": 42.0,
+    "cooldownResumeTempC": 37.5,
+    "emergencyStopTempC": 45.0,
+    "minBatteryPctUnplugged": 15,
+    "dimBrightnessLevel": 1,
+    "freezeDetectSec": 45,
+    "freezeRestartSec": 90,
+    "maxRestartsPer15Min": 3
+  }
+}
