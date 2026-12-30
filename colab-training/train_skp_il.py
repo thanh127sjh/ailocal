@@ -73,10 +73,11 @@ def load_session_records(
 
         for i in range(len(rows)):
             cur = rows[i]
-            # Filter non-gameplay screens unless explicitly marked as DAgger correction
+            # Keep manually recorded REC sessions even if FSM state stayed TOWN while bot was paused;
+            # only drop explicit LOADING/BAG_CLEANUP/COOLDOWN_BREAK screens unless DAgger-marked.
             state = cur.get("state", "DUNGEON_COMBAT")
             is_dagger = bool(cur.get("dagger", False))
-            if not is_dagger and state in ("LOADING", "TOWN", "BAG_CLEANUP", "COOLDOWN_BREAK"):
+            if not is_dagger and state in ("LOADING", "BAG_CLEANUP", "COOLDOWN_BREAK"):
                 continue
 
             joy_cls = int(cur.get("joy_cls", 0))
