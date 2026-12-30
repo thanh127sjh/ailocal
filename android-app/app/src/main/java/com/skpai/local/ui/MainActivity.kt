@@ -63,9 +63,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
-        Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
-        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         config = SkpConfigRepository.loadOrCreate(this)
 
         val container = LinearLayout(this).apply {
@@ -119,6 +116,12 @@ class MainActivity : AppCompatActivity() {
             addView(container)
         }
         setContentView(scroll)
+
+        // Register Shizuku listeners AFTER config & statusText are fully initialized
+        Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
+        Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        refreshStatus()
     }
 
     override fun onResume() {
@@ -189,6 +192,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
+        if (!::config.isInitialized || !::statusText.isInitialized) return
         val shizukuAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val shizukuGranted = shizukuAlive && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
