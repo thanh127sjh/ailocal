@@ -111,6 +111,10 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
 
     // Live fingers captured from /dev/input/event4 (fts_ts) for recording & DAgger
     private val liveTouchSlots = ConcurrentHashMap<Int, NormPoint>()
+    @Volatile
+    private var activeJoySlot: Int = -1
+    @Volatile
+    private var floatingJoyAnchor: NormPoint? = null
     private var prevJoyDx = 0f
     private var prevJoyDy = 0f
     private var lastFgCheckMs = 0L
@@ -147,6 +151,10 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
         ) {
             if (!down || trackingId < 0) {
                 liveTouchSlots.remove(slot)
+                if (slot == activeJoySlot) {
+                    activeJoySlot = -1
+                    floatingJoyAnchor = null
+                }
                 return
             }
             val rotation = currentDisplayRotation()
@@ -157,7 +165,13 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                 rawMaxY = config.inputDevices.rawMaxY,
                 surfaceRotation = rotation
             )
+            val wasDown = liveTouchSlots.containsKey(slot)
             liveTouchSlots[slot] = pt
+            // Capture dynamic floating joystick anchor on initial left-half touch-down
+            if (!wasDown && pt.x < 0.45f && activeJoySlot == -1) {
+                activeJoySlot = slot
+                floatingJoyAnchor = pt
+            }
         }
 
         override fun onHardwareKey(keyCode: Int, down: Boolean, timestampMs: Long) {
@@ -302,7 +316,8 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                     if (recorder.isRecording || daggerTakeover.get()) {
                         val encoded = TouchCoordinateMapper.encodeActiveFingers(
                             liveTouchSlots.values,
-                            config.controls
+                            config.controls,
+                            floatingJoyAnchor
                         )
                         recorder.recordFrameIfDue(
                             bitmap = frame.bitmap,

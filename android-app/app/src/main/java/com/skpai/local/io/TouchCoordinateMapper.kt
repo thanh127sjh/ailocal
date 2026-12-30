@@ -75,7 +75,8 @@ object TouchCoordinateMapper {
 
     fun encodeActiveFingers(
         activeFingers: Collection<NormPoint>,
-        controls: ControlsConfig
+        controls: ControlsConfig,
+        floatingJoyAnchor: NormPoint? = null
     ): EncodedTouchAction {
         var joyDx = 0f
         var joyDy = 0f
@@ -83,13 +84,16 @@ object TouchCoordinateMapper {
         val buttons = IntArray(NUM_POLICY_BUTTONS)
         val policyBtns = controls.policyButtons()
 
+        val anchorX = floatingJoyAnchor?.x ?: controls.joystick.x
+        val anchorY = floatingJoyAnchor?.y ?: controls.joystick.y
+
         for (pt in activeFingers) {
-            // Left half controls joystick (generous 2.4x radius for dragging outside ring)
-            val jdx = pt.x - controls.joystick.x
-            val jdy = pt.y - controls.joystick.y
+            // Left half controls floating virtual joystick anchored at touch-down point
+            val jdx = pt.x - anchorX
+            val jdy = pt.y - anchorY
             val jDist = hypot(jdx.toDouble(), jdy.toDouble()).toFloat()
-            if (pt.x < 0.45f && jDist <= controls.joystick.radius * 2.6f) {
-                val scale = controls.joystick.radius.coerceAtLeast(0.01f)
+            if (pt.x < 0.45f && jDist <= controls.joystick.radius * 3.0f) {
+                val scale = (controls.joystick.radius * 0.75f).coerceAtLeast(0.01f)
                 val nx = jdx / scale
                 val ny = jdy / scale
                 val mag = hypot(nx.toDouble(), ny.toDouble()).toFloat()

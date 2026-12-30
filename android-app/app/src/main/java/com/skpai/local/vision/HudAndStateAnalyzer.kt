@@ -42,16 +42,17 @@ class HudAndStateAnalyzer {
         val meanValue = meanScalar.`val`[2].toFloat()
         val isDarkLoading = meanValue < 18.0f
 
-        // HP bar ratio (red wraps around H=0 and H=179)
-        val hpRatio = computeDualRangeRatio(
+        // Portrait semicircular HP/MP arcs occupy ~28% of their bounding boxes when 100% full
+        val rawHpRatio = computeDualRangeRatio(
             hsvFrame,
             config.rois.hpBar,
             config.hsvRanges.hpRedLow,
             config.hsvRanges.hpRedHigh
         )
+        val hpRatio = (rawHpRatio / 0.28f).coerceIn(0f, 1f)
 
-        // MP bar ratio (blue)
-        val mpRatio = computeRangeRatio(hsvFrame, config.rois.mpBar, config.hsvRanges.mpBlue)
+        val rawMpRatio = computeRangeRatio(hsvFrame, config.rois.mpBar, config.hsvRanges.mpBlue)
+        val mpRatio = (rawMpRatio / 0.28f).coerceIn(0f, 1f)
 
         // Enemy HP bar red pixel density in combat region
         val enemyDensity = computeRangeRatio(hsvFrame, config.rois.combatArea, config.hsvRanges.enemyBarRed)

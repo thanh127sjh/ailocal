@@ -90,6 +90,16 @@ def load_session_records(
                 rows[max(0, i - (STACK_SIZE - 1 - k))]["frame_path"]
                 for k in range(STACK_SIZE)
             ]
+            # Never cross source-session boundaries when stacking 4 consecutive frames
+            cur_sess = cur.get("src_session")
+            if cur_sess is not None:
+                stack_paths = []
+                for k in range(STACK_SIZE):
+                    j = max(0, i - (STACK_SIZE - 1 - k))
+                    while j < i and rows[j].get("src_session") != cur_sess:
+                        j += 1
+                    stack_paths.append(rows[j]["frame_path"])
+
             aux = [float(x) for x in cur.get("aux", [0.0] * AUX_DIM)][:AUX_DIM]
             while len(aux) < AUX_DIM:
                 aux.append(0.0)
@@ -103,6 +113,18 @@ def load_session_records(
                     "weight": np.float32(cur.get("weight", 3.0 if is_dagger else 1.0)),
                 }
             )
+    # Apply mild inverse-frequency balancing across joystick classes so rare directions learn well
+    cls_counts = np.bincount([int(s["joy_cls"]) for s in samples], minlength=NUM_JOY_CLASSES).astype(np.float32)
+    nonzero = cls_counts[cls_counts > 0]
+    median_cnt = float(np.median(nonzero)) if len(nonzero) > 0 else 1.0
+    for s in samples:
+        c = int(s["joy_cls"])
+        cls_factor = float(np.clip(np.sqrt(median_cnt / max(cls_counts[c], 1.0)), 0.65, 2.2))
+        s["joy_weight"] = np.float32(float(s["weight"]) * cls_factor)
+        # Boost button head loss weight on frames where any attack/skill/dash is pressed
+        btn_boost = 3.0 if float(s["btns"].sum()) > 0 else 1.0
+        s["btn_weight"] = np.float32(float(s["weight"]) * btn_boost)
+
     rng.shuffle(samples)
     return samples
 
@@ -198,7 +220,7 @@ def make_tf_dataset(samples: List[dict], batch_size: int, training: bool):
             yield (
                 (frames, s["aux"]),
                 (s["joy_cls"], s["btns"]),
-                (s["weight"], s["weight"]),
+                (s["joy_weight"], s["btn_weight"]),
             )
 
     sig = (

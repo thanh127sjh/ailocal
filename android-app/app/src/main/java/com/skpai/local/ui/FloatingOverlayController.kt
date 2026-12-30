@@ -138,8 +138,8 @@ class FloatingOverlayController(
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = 24
-                y = 60
+                x = 300
+                y = 12
             }
 
             // Drag handle via header TextView
