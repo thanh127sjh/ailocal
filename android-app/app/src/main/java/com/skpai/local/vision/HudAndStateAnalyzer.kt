@@ -17,15 +17,19 @@ import org.opencv.imgproc.Imgproc
  * Reuses reusable Mats to avoid native heap fragmentation over overnight sessions.
  */
 class HudAndStateAnalyzer {
-    private val rgbaMat = Mat()
-    private val bgrMat = Mat()
-    private val hsvMat = Mat()
+    // Lazy-initialized AFTER OpenCVLoader.initLocal() loads libopencv_java4.so
+    private var rgbaMat: Mat? = null
+    private var bgrMat: Mat? = null
+    private var hsvMat: Mat? = null
 
     fun convertBitmapToHsv(bitmap: Bitmap): Mat {
-        Utils.bitmapToMat(bitmap, rgbaMat)
-        Imgproc.cvtColor(rgbaMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
-        Imgproc.cvtColor(bgrMat, hsvMat, Imgproc.COLOR_BGR2HSV)
-        return hsvMat
+        val rgba = rgbaMat ?: Mat().also { rgbaMat = it }
+        val bgr = bgrMat ?: Mat().also { bgrMat = it }
+        val hsv = hsvMat ?: Mat().also { hsvMat = it }
+        Utils.bitmapToMat(bitmap, rgba)
+        Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
+        Imgproc.cvtColor(bgr, hsv, Imgproc.COLOR_BGR2HSV)
+        return hsv
     }
 
     fun analyzeHud(hsvFrame: Mat, config: SkpConfig): HudMetrics {
@@ -146,9 +150,12 @@ class HudAndStateAnalyzer {
     }
 
     fun release() {
-        rgbaMat.release()
-        bgrMat.release()
-        hsvMat.release()
+        rgbaMat?.release()
+        bgrMat?.release()
+        hsvMat?.release()
+        rgbaMat = null
+        bgrMat = null
+        hsvMat = null
     }
 
     companion object {

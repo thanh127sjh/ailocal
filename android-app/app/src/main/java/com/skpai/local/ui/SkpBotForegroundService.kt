@@ -88,7 +88,7 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
     private var userServiceArgs: Shizuku.UserServiceArgs? = null
     private lateinit var multiTouch: MultiTouchController
 
-    private val hudAnalyzer = HudAndStateAnalyzer()
+    private var hudAnalyzer: HudAndStateAnalyzer? = null
     private val minimapNavigator = MinimapNavigator()
     private val lootDetector = LootBeamDetector()
     private val combatPolicy = LiteRtCombatPolicy()
@@ -98,6 +98,10 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
     private lateinit var humanizer: Humanizer
     private lateinit var watchdog: OvernightWatchdog
     private lateinit var recorder: CompactDatasetRecorder
+
+    private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
+        bindShizukuUserService()
+    }
 
     private val botRunning = AtomicBoolean(false)
     private val daggerTakeover = AtomicBoolean(false)
@@ -188,7 +192,14 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
     override fun onCreate() {
         super.onCreate()
         config = SkpConfigRepository.loadOrCreate(this)
-        openCvReady = runCatching { OpenCVLoader.initLocal() }.getOrDefault(false)
+        openCvReady = runCatching { OpenCVLoader.initLocal() }.getOrDefault(false) ||
+            runCatching {
+                System.loadLibrary("opencv_java4")
+                true
+            }.getOrDefault(false)
+        if (openCvReady) {
+            hudAnalyzer = HudAndStateAnalyzer()
+        }
 
         frameStack = FrameStackBuffer(config.modelInputWidth, config.modelInputHeight, config.frameStackSize)
         fsm = MasterFsm(config)
@@ -203,6 +214,7 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
 
         createNotificationChannel()
         acquireWakeLock()
+        Shizuku.addBinderReceivedListenerSticky(shizukuBinderListener)
         bindShizukuUserService()
 
         overlay = FloatingOverlayController(this, this, config).also { it.show() }
@@ -268,11 +280,12 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                 val frame = capture?.getLatestFrame()
 
                 if (frame != null && openCvReady) {
+                    val analyzer = hudAnalyzer ?: continue
                     val (sw, sh) = landscapeScreenSize()
                     multiTouch.updateConfig(config, sw, sh)
 
-                    val hsv = hudAnalyzer.convertBitmapToHsv(frame.bitmap)
-                    val hud = hudAnalyzer.analyzeHud(hsv, config)
+                    val hsv = analyzer.convertBitmapToHsv(frame.bitmap)
+                    val hud = analyzer.analyzeHud(hsv, config)
                     val minimap = minimapNavigator.analyze(hsv, config, nowMs)
                     val loot = if (hud.enemyRedDensity < MasterFsm.ENEMY_CLEAR_THRESHOLD) {
                         lootDetector.detect(hsv, config)
@@ -459,10 +472,19 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
 
     override fun onToggleRecord() {
         if (recorder.isRecording) {
+            val count = recorder.recordedFramesCount
             val zip = recorder.stopAndZip()
-            postAlertNotification("Đã lưu dataset", zip?.name ?: "Chưa có khung hình")
+            val msg = if (zip != null) "Đã lưu dataset: ${zip.name} ($count frames)" else "Dừng REC ($count frames)"
+            postAlertNotification("SKP-AI Dataset", msg)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
         } else {
-            recorder.startSession("session")
+            val dir = recorder.startSession("session")
+            val msg = if (dir != null) "Đang ghi REC (10 FPS) -> ${dir.name}" else "Lỗi tạo thư mục datasets/ (kiểm tra quyền Bộ nhớ)"
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -553,8 +575,11 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
         runCatching { shizukuService?.setHardwareBrightness(old) }
     }
 
+    @Synchronized
     private fun bindShizukuUserService() {
+        if (shizukuService != null || userServiceArgs != null) return
         if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return
+        if (runCatching { Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED }.getOrDefault(true)) return
         val args = Shizuku.UserServiceArgs(
             ComponentName(BuildConfig.APPLICATION_ID, SkpUserService::class.java.name)
         )
@@ -638,7 +663,9 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
         capture?.stop()
         mediaProjection?.stop()
         combatPolicy.close()
-        hudAnalyzer.release()
+        hudAnalyzer?.release()
+        hudAnalyzer = null
+        Shizuku.removeBinderReceivedListener(shizukuBinderListener)
         runCatching { shizukuService?.stopInputListeners() }
         userServiceArgs?.let { runCatching { Shizuku.unbindUserService(it, shizukuConnection, true) } }
         runCatching {
