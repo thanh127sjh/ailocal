@@ -13,7 +13,7 @@ import org.opencv.core.Scalar
 import org.opencv.imgproc.Imgproc
 
 /**
- * Lightweight OpenCV HUD & combat-presence analyzer.
+ * Lightweight OpenCV HUD & screen-state analyzer calibrated for Soul Knight Prequel (VN v1.14.0).
  * Reuses reusable Mats to avoid native heap fragmentation over overnight sessions.
  */
 class HudAndStateAnalyzer {
@@ -37,10 +37,10 @@ class HudAndStateAnalyzer {
         val h = hsvFrame.rows()
         if (w <= 0 || h <= 0) return HudMetrics()
 
-        // Overall brightness for loading screen detection
+        // Overall brightness for dark loading screen detection
         val meanScalar = Core.mean(hsvFrame)
         val meanValue = meanScalar.`val`[2].toFloat()
-        val isDarkLoading = meanValue < 18.0f
+        val isDarkLoading = meanValue < 22.0f
 
         // Portrait semicircular HP/MP arcs occupy ~28% of their bounding boxes when 100% full
         val rawHpRatio = computeDualRangeRatio(
@@ -54,8 +54,35 @@ class HudAndStateAnalyzer {
         val rawMpRatio = computeRangeRatio(hsvFrame, config.rois.mpBar, config.hsvRanges.mpBlue)
         val mpRatio = (rawMpRatio / 0.28f).coerceIn(0f, 1f)
 
-        // Enemy HP bar red pixel density in combat region
-        val enemyDensity = computeRangeRatio(hsvFrame, config.rois.combatArea, config.hsvRanges.enemyBarRed)
+        // Town vs Dungeon separation verified on real SKP VN v1.14.0 frames:
+        // - In Chillstead Town: golden square quest/event icon sits right next to minimap (goldRatio >= 0.08)
+        //   AND semicircular blue MP arc is absent (rawMpRatio ~ 0.00).
+        // - In Dungeon: gold icon is replaced by silver/gray dungeon icon (goldRatio == 0.00)
+        //   AND circular HP/MP portrait ring is present (rawMpRatio >= 0.06 or rawHpRatio >= 0.12).
+        val townGoldRatio = computeRangeRatio(
+            hsvFrame,
+            TOWN_GOLD_ICON_ROI,
+            TOWN_GOLD_HSV
+        )
+        val inTown = !isDarkLoading && townGoldRatio >= 0.08f
+        val inDungeon = !isDarkLoading && !inTown && (rawMpRatio >= 0.06f || rawHpRatio >= 0.12f)
+        val inCutsceneOrMenu = !isDarkLoading && !inTown && !inDungeon
+
+        // Top-center Boss / Targeted Enemy HP bar (dual-hue red)
+        val bossBarRatio = computeDualRangeRatio(
+            hsvFrame,
+            BOSS_BAR_ROI,
+            BOSS_RED_LOW,
+            BOSS_RED_HIGH
+        )
+
+        // Dual-hue enemy red density fallback (refined with overlay masking in EnemyDetector)
+        val enemyDensity = computeDualRangeRatio(
+            hsvFrame,
+            config.rois.combatArea,
+            config.hsvRanges.enemyBarRed,
+            BOSS_RED_HIGH
+        )
 
         // Skill readiness: active skills have higher brightness/saturation than darkened cooldown icons
         val skillCircles = listOf(
@@ -69,9 +96,10 @@ class HudAndStateAnalyzer {
             estimateButtonReady(hsvFrame, skillCircles[idx])
         }
 
-        // Death dialog heuristic: HP near 0 AND dark vignette / high contrast center dialog
+        // Death dialog heuristic: NEVER triggers in Town! Requires both HP & MP gone plus dialog center bright.
         val deathMean = meanValueInRect(hsvFrame, config.rois.deathDialog)
-        val isDeathLikely = !isDarkLoading && hpRatio < 0.03f && deathMean > 40f
+        val isDeathLikely = !isDarkLoading && !inTown && !inDungeon &&
+            hpRatio < 0.03f && rawMpRatio < 0.03f && deathMean > 45f
 
         // Bag full red/orange exclamation badge near inventory icon
         val bagBadgeRatio = computeRangeRatio(hsvFrame, config.rois.bagFullBadge, config.hsvRanges.enemyBarRed)
@@ -82,6 +110,10 @@ class HudAndStateAnalyzer {
             mpRatio = mpRatio,
             skillReady = skillReady,
             enemyRedDensity = enemyDensity,
+            bossBarRatio = bossBarRatio,
+            inTown = inTown,
+            inDungeon = inDungeon,
+            inCutsceneOrMenu = inCutsceneOrMenu,
             isDarkLoading = isDarkLoading,
             isDeathScreenLikely = isDeathLikely,
             isBagFullLikely = isBagFullLikely
@@ -101,7 +133,7 @@ class HudAndStateAnalyzer {
             val mean = Core.mean(roi)
             val sat = mean.`val`[1]
             val v = mean.`val`[2]
-            if (sat > 55.0 && v > 95.0) 1f else 0f
+            if (sat > 45.0 && v > 90.0) 1f else 0f
         } finally {
             roi.release()
         }
@@ -160,6 +192,12 @@ class HudAndStateAnalyzer {
     }
 
     companion object {
+        private val TOWN_GOLD_ICON_ROI = NormRect(0.905f, 0.020f, 0.955f, 0.115f)
+        private val TOWN_GOLD_HSV = HsvRange(15, 110, 140, 35, 255, 255)
+        private val BOSS_BAR_ROI = NormRect(0.350f, 0.015f, 0.620f, 0.085f)
+        private val BOSS_RED_LOW = HsvRange(0, 135, 120, 12, 255, 255)
+        private val BOSS_RED_HIGH = HsvRange(165, 135, 120, 179, 255, 255)
+
         fun lower(r: HsvRange): Scalar = Scalar(r.hMin.toDouble(), r.sMin.toDouble(), r.vMin.toDouble())
         fun upper(r: HsvRange): Scalar = Scalar(r.hMax.toDouble(), r.sMax.toDouble(), r.vMax.toDouble())
 

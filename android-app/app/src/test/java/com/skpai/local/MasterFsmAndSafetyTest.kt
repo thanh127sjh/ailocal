@@ -67,8 +67,9 @@ class MasterFsmAndSafetyTest {
         )
         val cmd = fsm.step(deathSnap, { CombatAction.IDLE }, false, 0L)
         assertEquals(GameState.DEATH_RECOVERY, cmd.state)
-        assertEquals(cfg.controls.deathReturnTown, cmd.tapTarget)
-        assertFalse(cfg.isForbiddenTap(cmd.tapTarget!!.x, cmd.tapTarget!!.y))
+        val target = cmd.tapTarget!!
+        assertEquals(cfg.controls.deathReturnTown, target)
+        assertFalse(cfg.isForbiddenTap(target.x, target.y))
     }
 
     @Test

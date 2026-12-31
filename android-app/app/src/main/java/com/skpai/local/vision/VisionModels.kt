@@ -20,6 +20,10 @@ data class HudMetrics(
     val mpRatio: Float = 1f,
     val skillReady: FloatArray = floatArrayOf(1f, 1f, 1f, 1f, 1f), // s1..s4, dash
     val enemyRedDensity: Float = 0f,
+    val bossBarRatio: Float = 0f,
+    val inTown: Boolean = false,
+    val inDungeon: Boolean = false,
+    val inCutsceneOrMenu: Boolean = false,
     val isDarkLoading: Boolean = false,
     val isDeathScreenLikely: Boolean = false,
     val isBagFullLikely: Boolean = false
@@ -31,6 +35,10 @@ data class HudMetrics(
             mpRatio == other.mpRatio &&
             skillReady.contentEquals(other.skillReady) &&
             enemyRedDensity == other.enemyRedDensity &&
+            bossBarRatio == other.bossBarRatio &&
+            inTown == other.inTown &&
+            inDungeon == other.inDungeon &&
+            inCutsceneOrMenu == other.inCutsceneOrMenu &&
             isDarkLoading == other.isDarkLoading &&
             isDeathScreenLikely == other.isDeathScreenLikely &&
             isBagFullLikely == other.isBagFullLikely
@@ -41,6 +49,10 @@ data class HudMetrics(
         r = 31 * r + mpRatio.hashCode()
         r = 31 * r + skillReady.contentHashCode()
         r = 31 * r + enemyRedDensity.hashCode()
+        r = 31 * r + bossBarRatio.hashCode()
+        r = 31 * r + inTown.hashCode()
+        r = 31 * r + inDungeon.hashCode()
+        r = 31 * r + inCutsceneOrMenu.hashCode()
         r = 31 * r + isDarkLoading.hashCode()
         r = 31 * r + isDeathScreenLikely.hashCode()
         r = 31 * r + isBagFullLikely.hashCode()
@@ -48,9 +60,24 @@ data class HudMetrics(
     }
 }
 
+data class EnemyPerception(
+    val detected: Boolean = false,
+    val enemyCount: Int = 0,
+    val bossBarActive: Boolean = false,
+    val damageTriggered: Boolean = false,
+    val nearestNormX: Float = 0.5f,
+    val nearestNormY: Float = 0.5f,
+    val dirX: Float = 0f,
+    val dirY: Float = 0f,
+    val distNorm: Float = 1f,
+    val enemyRedDensity: Float = 0f,
+    val hasLocalizedTarget: Boolean = false
+)
+
 enum class NavTargetType {
     NONE,
     FRONTIER,
+    BACKTRACK,
     PORTAL,
     BOSS
 }
@@ -62,7 +89,12 @@ data class MinimapGuidance(
     val playerPosX: Float = 0.5f,
     val playerPosY: Float = 0.5f,
     val movementDeltaPx: Float = 0f,
-    val minimapVisible: Boolean = false
+    val minimapVisible: Boolean = false,
+    val mapGenerationId: Int = 0,
+    val exploredCells: Int = 0,
+    val frontierCount: Int = 0,
+    val learnedObstacles: Int = 0,
+    val pathConfidence: Float = 0f
 )
 
 enum class LootPriority(val rank: Int) {
@@ -87,5 +119,6 @@ data class VisionSnapshot(
     val timestampMs: Long,
     val hud: HudMetrics,
     val minimap: MinimapGuidance,
-    val bestLoot: LootTarget?
+    val bestLoot: LootTarget?,
+    val enemy: EnemyPerception = EnemyPerception()
 )

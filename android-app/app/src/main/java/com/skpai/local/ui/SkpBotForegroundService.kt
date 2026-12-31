@@ -23,6 +23,7 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.skpai.local.BuildConfig
 import com.skpai.local.brain.CombatAction
+import com.skpai.local.brain.CombatTacticsEngine
 import com.skpai.local.brain.FrameStackBuffer
 import com.skpai.local.brain.LiteRtCombatPolicy
 import com.skpai.local.brain.MasterFsm
@@ -42,6 +43,7 @@ import com.skpai.local.safety.Humanizer
 import com.skpai.local.safety.OvernightWatchdog
 import com.skpai.local.safety.ReflexAndStuckGuard
 import com.skpai.local.safety.WatchdogAction
+import com.skpai.local.vision.EnemyDetector
 import com.skpai.local.vision.GameState
 import com.skpai.local.vision.HudAndStateAnalyzer
 import com.skpai.local.vision.LootBeamDetector
@@ -90,8 +92,10 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
 
     private var hudAnalyzer: HudAndStateAnalyzer? = null
     private val minimapNavigator = MinimapNavigator()
+    private val enemyDetector = EnemyDetector()
     private val lootDetector = LootBeamDetector()
     private val combatPolicy = LiteRtCombatPolicy()
+    private val combatTactics = CombatTacticsEngine()
     private lateinit var frameStack: FrameStackBuffer
     private lateinit var fsm: MasterFsm
     private lateinit var reflexGuard: ReflexAndStuckGuard
@@ -107,6 +111,7 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
     private val daggerTakeover = AtomicBoolean(false)
     private val overnightDimEnabled = AtomicBoolean(false)
     private val debugVisible = AtomicBoolean(false)
+    private val buttonTapBusy = AtomicBoolean(false)
     private var savedBrightness: Int? = null
 
     // Live fingers captured from /dev/input/event4 (fts_ts) for recording & DAgger
@@ -300,14 +305,16 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
 
                     val hsv = analyzer.convertBitmapToHsv(frame.bitmap)
                     val hud = analyzer.analyzeHud(hsv, config)
-                    val minimap = minimapNavigator.analyze(hsv, config, nowMs)
-                    val loot = if (hud.enemyRedDensity < MasterFsm.ENEMY_CLEAR_THRESHOLD) {
+                    val minimap = minimapNavigator.analyze(hsv, hud, config, nowMs)
+                    val overlayRect = overlay?.getOverlayNormRect(sw, sh)
+                    val enemy = enemyDetector.detect(hsv, hud, config, overlayRect, nowMs)
+                    val loot = if (!enemy.detected && hud.inDungeon) {
                         lootDetector.detect(hsv, config)
                     } else {
                         lootDetector.reset()
                         null
                     }
-                    val snapshot = VisionSnapshot(nowMs, hud, minimap, loot)
+                    val snapshot = VisionSnapshot(nowMs, hud, minimap, loot, enemy)
                     frameStack.pushBitmap(frame.bitmap)
 
                     val aux9 = CombatAction.buildAuxState9(hud, prevJoyDx, prevJoyDy)
@@ -380,17 +387,28 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                                 val rawCmd = fsm.step(
                                     vision = snapshot,
                                     combatActionProvider = {
-                                        if (combatPolicy.isLoaded()) {
+                                        val neural = if (combatPolicy.isLoaded()) {
                                             combatPolicy.predict(frameStack.buildStackedTensor(), aux9)
                                         } else {
-                                            // Safe fallback attack when model not loaded yet
-                                            CombatAction(0f, 0f, 0, 0f, booleanArrayOf(true, false, false, false, false, false, false))
+                                            CombatAction.IDLE
                                         }
+                                        combatTactics.decide(neural, snapshot, nowMs)
                                     },
                                     thermalCooldownRequested = wd.action == WatchdogAction.PAUSE_THERMAL_COOLDOWN,
                                     humanizerBreakMs = breakMs
                                 )
+                                if (rawCmd.newMapEntered) {
+                                    minimapNavigator.notifyNewMapRender(nowMs)
+                                    combatTactics.reset()
+                                }
+                                if (rawCmd.combatJustCleared) {
+                                    minimapNavigator.onCombatCleared()
+                                }
+
                                 val guarded = reflexGuard.apply(rawCmd, snapshot)
+                                if (guarded.newlyStuckDetected) {
+                                    minimapNavigator.onWallStuck(rawCmd.joyDx, rawCmd.joyDy, nowMs)
+                                }
                                 val cmd = guarded.command
                                 statusNote = cmd.note
 
@@ -403,13 +421,13 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                                 multiTouch.setJoystickVector(sDx, sDy)
 
                                 if (guarded.triggerHpPotion) {
-                                    tapCircleHumanized(config.controls.hpPotion, slotOffset = 2)
+                                    launchNonBlockingTap(config.controls.hpPotion, slotOffset = 2)
                                 } else if (guarded.triggerMpPotion) {
-                                    tapCircleHumanized(config.controls.mpPotion, slotOffset = 2)
+                                    launchNonBlockingTap(config.controls.mpPotion, slotOffset = 2)
                                 } else if (cmd.tapTarget != null) {
-                                    tapCircleHumanized(cmd.tapTarget, slotOffset = 1)
+                                    launchNonBlockingTap(cmd.tapTarget, slotOffset = 1)
                                 } else if (cmd.tapInteract) {
-                                    tapCircleHumanized(config.controls.interact, slotOffset = 1)
+                                    launchNonBlockingTap(config.controls.interact, slotOffset = 1)
                                 } else {
                                     dispatchPolicyButtons(cmd.policyButtons)
                                 }
@@ -443,7 +461,8 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
                             joyDx = outJoyDx,
                             joyDy = outJoyDy,
                             minimap = minimap,
-                            loot = loot
+                            loot = loot,
+                            enemy = enemy
                         )
                     )
                 }
@@ -456,12 +475,26 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
         }
     }
 
-    private suspend fun dispatchPolicyButtons(flags: BooleanArray) {
+    private fun dispatchPolicyButtons(flags: BooleanArray) {
         val btns = config.controls.policyButtons()
-        // Trigger highest-priority active button concurrently on Pointer 1 while Pointer 0 holds joystick
-        val activeIdx = flags.indexOfFirst { it }
-        if (activeIdx in btns.indices) {
-            tapCircleHumanized(btns[activeIdx], slotOffset = 0)
+        // Priority: Dash (5) > Skills (1..4) > Swap (6) > Attack (0) so Attack never starves Skills or Dash
+        val priorityOrder = intArrayOf(5, 1, 2, 3, 4, 6, 0)
+        for (idx in priorityOrder) {
+            if (idx < flags.size && flags[idx] && idx in btns.indices) {
+                launchNonBlockingTap(btns[idx], slotOffset = 0)
+                return
+            }
+        }
+    }
+
+    private fun launchNonBlockingTap(circle: com.skpai.local.config.ControlCircle, slotOffset: Int = 0) {
+        if (!buttonTapBusy.compareAndSet(false, true)) return
+        serviceScope.launch {
+            try {
+                tapCircleHumanized(circle, slotOffset)
+            } finally {
+                buttonTapBusy.set(false)
+            }
         }
     }
 
@@ -481,7 +514,12 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
             multiTouch.releaseAll()
         } else {
             daggerTakeover.set(false)
-            watchdog.reset(System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            watchdog.reset(now)
+            reflexGuard.reset()
+            enemyDetector.reset()
+            combatTactics.reset()
+            minimapNavigator.resetTracking()
         }
     }
 
@@ -678,6 +716,7 @@ class SkpBotForegroundService : Service(), OverlayActionsListener {
         capture?.stop()
         mediaProjection?.stop()
         combatPolicy.close()
+        minimapNavigator.release()
         hudAnalyzer?.release()
         hudAnalyzer = null
         Shizuku.removeBinderReceivedListener(shizukuBinderListener)

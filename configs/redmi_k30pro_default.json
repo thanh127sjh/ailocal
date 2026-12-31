@@ -64,8 +64,8 @@
     "lootCardGold": { "hMin": 24, "sMin": 150, "vMin": 195, "hMax": 34, "sMax": 255, "vMax": 255 },
     "lootChestCyan": { "hMin": 84, "sMin": 120, "vMin": 170, "hMax": 102, "sMax": 255, "vMax": 255 },
     "minimapPlayer": { "hMin": 50, "sMin": 120, "vMin": 180, "hMax": 85, "sMax": 255, "vMax": 255 },
-    "minimapPortal": { "hMin": 125, "sMin": 120, "vMin": 160, "hMax": 155, "sMax": 255, "vMax": 255 },
-    "minimapBoss": { "hMin": 0, "sMin": 160, "vMin": 160, "hMax": 10, "sMax": 255, "vMax": 255 }
+    "minimapPortal": { "hMin": 16, "sMin": 145, "vMin": 165, "hMax": 32, "sMax": 255, "vMax": 255 },
+    "minimapBoss": { "hMin": 0, "sMin": 150, "vMin": 135, "hMax": 10, "sMax": 255, "vMax": 255 }
   },
   "farmTarget": {
     "targetMaps": [
@@ -81,8 +81,8 @@
     "hpPotionThreshold": 0.45,
     "mpPotionThreshold": 0.25,
     "potionCooldownMs": 1400,
-    "stuckTimeMs": 1500,
-    "stuckMovementThresholdPx": 2.5,
+    "stuckTimeMs": 1100,
+    "stuckMovementThresholdPx": 1.2,
     "unstickDurationMs": 650
   },
   "humanizer": {

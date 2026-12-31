@@ -12,7 +12,8 @@ data class GuardedOutput(
     val command: BotCommand,
     val triggerHpPotion: Boolean = false,
     val triggerMpPotion: Boolean = false,
-    val unstickActive: Boolean = false
+    val unstickActive: Boolean = false,
+    val newlyStuckDetected: Boolean = false
 )
 
 /**
@@ -64,6 +65,7 @@ class ReflexAndStuckGuard(
         val joyMag = hypot(command.joyDx.toDouble(), command.joyDy.toDouble()).toFloat()
         var outCmd = command
         var unstickActive = false
+        var newlyStuck = false
 
         if (inDungeon && joyMag >= 0.30f && vision.minimap.minimapVisible) {
             if (now < unstickUntilMs) {
@@ -78,6 +80,7 @@ class ReflexAndStuckGuard(
                     stuckSinceMs = 0L
                     outCmd = buildUnstickCommand(command)
                     unstickActive = true
+                    newlyStuck = true
                 }
             } else {
                 stuckSinceMs = 0L
@@ -90,7 +93,8 @@ class ReflexAndStuckGuard(
             command = outCmd,
             triggerHpPotion = hpPot,
             triggerMpPotion = mpPot,
-            unstickActive = unstickActive
+            unstickActive = unstickActive,
+            newlyStuckDetected = newlyStuck
         )
     }
 

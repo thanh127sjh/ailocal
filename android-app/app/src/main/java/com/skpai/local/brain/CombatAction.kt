@@ -9,7 +9,8 @@ data class CombatAction(
     val joyDy: Float,
     val joyClass: Int,
     val joyConfidence: Float,
-    val buttonFlags: BooleanArray // [attack, skill1, skill2, skill3, skill4, dash, swapPage]
+    val buttonFlags: BooleanArray, // [attack, skill1, skill2, skill3, skill4, dash, swapPage]
+    val buttonProbs: FloatArray = FloatArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS)
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -18,7 +19,8 @@ data class CombatAction(
             joyDy == other.joyDy &&
             joyClass == other.joyClass &&
             joyConfidence == other.joyConfidence &&
-            buttonFlags.contentEquals(other.buttonFlags)
+            buttonFlags.contentEquals(other.buttonFlags) &&
+            buttonProbs.contentEquals(other.buttonProbs)
     }
 
     override fun hashCode(): Int {
@@ -27,16 +29,24 @@ data class CombatAction(
         r = 31 * r + joyClass
         r = 31 * r + joyConfidence.hashCode()
         r = 31 * r + buttonFlags.contentHashCode()
+        r = 31 * r + buttonProbs.contentHashCode()
         return r
     }
 
     companion object {
-        val IDLE = CombatAction(0f, 0f, 0, 1f, BooleanArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS))
+        val IDLE = CombatAction(
+            0f,
+            0f,
+            0,
+            1f,
+            BooleanArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS),
+            FloatArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS)
+        )
 
         fun fromModelOutput(
             joyProbs: FloatArray,
             btnProbs: FloatArray,
-            buttonThreshold: Float = 0.50f
+            buttonThreshold: Float = 0.35f
         ): CombatAction {
             var bestCls = 0
             var bestProb = Float.NEGATIVE_INFINITY
@@ -48,10 +58,13 @@ data class CombatAction(
                 }
             }
             val (dx, dy) = TouchCoordinateMapper.joyClassToVector(bestCls)
-            val flags = BooleanArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS) { idx ->
-                idx < btnProbs.size && btnProbs[idx] >= buttonThreshold
+            val probs = FloatArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS) { idx ->
+                if (idx < btnProbs.size) btnProbs[idx].coerceIn(0f, 1f) else 0f
             }
-            return CombatAction(dx, dy, bestCls, bestProb.coerceIn(0f, 1f), flags)
+            val flags = BooleanArray(TouchCoordinateMapper.NUM_POLICY_BUTTONS) { idx ->
+                probs[idx] >= buttonThreshold
+            }
+            return CombatAction(dx, dy, bestCls, bestProb.coerceIn(0f, 1f), flags, probs)
         }
 
         fun buildAuxState9(hud: HudMetrics, prevJoyDx: Float, prevJoyDy: Float): FloatArray {

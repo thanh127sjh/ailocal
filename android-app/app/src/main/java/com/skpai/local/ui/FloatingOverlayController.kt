@@ -17,7 +17,9 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.skpai.local.config.NormRect
 import com.skpai.local.config.SkpConfig
+import com.skpai.local.vision.EnemyPerception
 import com.skpai.local.vision.GameState
 import com.skpai.local.vision.LootTarget
 import com.skpai.local.vision.MinimapGuidance
@@ -39,7 +41,8 @@ data class OverlayHudState(
     val joyDx: Float = 0f,
     val joyDy: Float = 0f,
     val minimap: MinimapGuidance? = null,
-    val loot: LootTarget? = null
+    val loot: LootTarget? = null,
+    val enemy: EnemyPerception? = null
 )
 
 interface OverlayActionsListener {
@@ -74,10 +77,33 @@ class FloatingOverlayController(
     private var btnDbg: Button? = null
     private var debugView: DebugCanvasView? = null
     private var hudState = OverlayHudState()
+    @Volatile
+    private var overlayLeftPx: Int = 300
+    @Volatile
+    private var overlayTopPx: Int = 12
+    @Volatile
+    private var overlayWidthPx: Int = 460
+    @Volatile
+    private var overlayHeightPx: Int = 220
 
     fun updateConfig(newConfig: SkpConfig) {
         config = newConfig
         debugView?.updateConfig(newConfig)
+    }
+
+    /**
+     * Returns live normalized bounds [0..1] of this floating HUD panel so EnemyDetector
+     * dynamically masks out our own red STOP button regardless of where the user drags it.
+     */
+    fun getOverlayNormRect(screenWidth: Int, screenHeight: Int): NormRect? {
+        if (controlRoot == null || screenWidth <= 0 || screenHeight <= 0) return null
+        val w = screenWidth.toFloat()
+        val h = screenHeight.toFloat()
+        val left = (overlayLeftPx / w).coerceIn(0f, 0.99f)
+        val top = (overlayTopPx / h).coerceIn(0f, 0.99f)
+        val right = ((overlayLeftPx + overlayWidthPx) / w).coerceIn(left + 0.01f, 1f)
+        val bottom = ((overlayTopPx + overlayHeightPx) / h).coerceIn(top + 0.01f, 1f)
+        return NormRect(left, top, right, bottom)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -159,6 +185,10 @@ class FloatingOverlayController(
                     MotionEvent.ACTION_MOVE -> {
                         params.x = initX + (ev.rawX - touchX).toInt()
                         params.y = initY + (ev.rawY - touchY).toInt()
+                        overlayLeftPx = params.x
+                        overlayTopPx = params.y
+                        if (root.width > 0) overlayWidthPx = root.width
+                        if (root.height > 0) overlayHeightPx = root.height
                         runCatching { windowManager.updateViewLayout(root, params) }
                         true
                     }
@@ -166,9 +196,16 @@ class FloatingOverlayController(
                 }
             }
 
+            root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.width > 0) overlayWidthPx = v.width
+                if (v.height > 0) overlayHeightPx = v.height
+            }
+
             runCatching {
                 windowManager.addView(root, params)
                 controlRoot = root
+                overlayLeftPx = params.x
+                overlayTopPx = params.y
             }
         }
     }
@@ -311,6 +348,27 @@ class FloatingOverlayController(
             canvas.drawCircle(jx, jy, jr, roiPaint)
             if (state.joyDx != 0f || state.joyDy != 0f) {
                 canvas.drawLine(jx, jy, jx + state.joyDx * jr, jy + state.joyDy * jr, joyPaint)
+            }
+
+            // Draw live minimap BFS corridor steering vector
+            state.minimap?.let { mm ->
+                if (mm.minimapVisible && (mm.dirX != 0f || mm.dirY != 0f)) {
+                    val mRect = config.rois.minimap
+                    val mcx = ((mRect.left + mRect.right) * 0.5f) * w
+                    val mcy = ((mRect.top + mRect.bottom) * 0.5f) * h
+                    canvas.drawLine(mcx, mcy, mcx + mm.dirX * 65f, mcy + mm.dirY * 65f, joyPaint)
+                    canvas.drawLine(w * 0.5f, h * 0.5f, w * 0.5f + mm.dirX * 140f, h * 0.5f + mm.dirY * 140f, roiPaint)
+                }
+            }
+
+            // Draw detected enemy target reticle
+            state.enemy?.let { en ->
+                if (en.hasLocalizedTarget) {
+                    val ex = en.nearestNormX * w
+                    val ey = en.nearestNormY * h
+                    canvas.drawCircle(ex, ey, 34f, forbiddenPaint)
+                    canvas.drawLine(w * 0.5f, h * 0.5f, ex, ey, forbiddenPaint)
+                }
             }
 
             // Draw detected rare loot reticle

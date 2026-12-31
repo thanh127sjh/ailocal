@@ -13,7 +13,9 @@ data class BotCommand(
     val policyButtons: BooleanArray = BooleanArray(7),
     val tapTarget: ControlCircle? = null,
     val tapInteract: Boolean = false,
-    val note: String = ""
+    val note: String = "",
+    val newMapEntered: Boolean = false,
+    val combatJustCleared: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -24,7 +26,9 @@ data class BotCommand(
             policyButtons.contentEquals(other.policyButtons) &&
             tapTarget == other.tapTarget &&
             tapInteract == other.tapInteract &&
-            note == other.note
+            note == other.note &&
+            newMapEntered == other.newMapEntered &&
+            combatJustCleared == other.combatJustCleared
     }
 
     override fun hashCode(): Int {
@@ -35,13 +39,24 @@ data class BotCommand(
         r = 31 * r + (tapTarget?.hashCode() ?: 0)
         r = 31 * r + tapInteract.hashCode()
         r = 31 * r + note.hashCode()
+        r = 31 * r + newMapEntered.hashCode()
+        r = 31 * r + combatJustCleared.hashCode()
         return r
     }
 }
 
 /**
  * End-to-end Auto-Farm Master State Machine for Soul Knight Prequel (VN).
- * Pure Kotlin (no Android dependencies) so all transitions are unit-tested on JVM CI.
+ *
+ * v0.2.0 upgrades:
+ * - Seamless start-anywhere: auto-detects if already inside a dungeon when RUN is tapped (no bogus MAP_SELECT taps).
+ * - Signals OnlineMapLearner via `newMapEntered` whenever a brand-new procedural floor/map renders.
+ * - Uses multi-cue enemy detection (`vision.enemy.detected` + fallback density) with combat hysteresis
+ *   so bright AoE flashes never prematurely abort fights.
+ * - Emits periodic attack-move skirmish probes while exploring corridors so undamaged mobs get aggroed & killed.
+ * - Never mistakes Chillstead Town or Boss Intro cutscenes for Death or Stage Clear.
+ *
+ * Pure Kotlin (no Android dependencies) so all transitions are unit-tested on JVM.
  */
 class MasterFsm(
     private var config: SkpConfig
@@ -59,6 +74,10 @@ class MasterFsm(
     private var bagStepTsMs: Long = 0L
     private var cooldownUntilMs: Long = 0L
     private var runsSinceLastBagCheck: Int = 0
+    private var lastEnemySeenMs: Long = 0L
+    private var lastExploreProbeMs: Long = 0L
+    private var hasSeenDungeonThisSession: Boolean = false
+    private var pendingNewMapReset: Boolean = false
 
     fun updateConfig(newConfig: SkpConfig) {
         config = newConfig
@@ -70,6 +89,9 @@ class MasterFsm(
         lootStartedMs = 0L
         bagStepIndex = 0
         cooldownUntilMs = 0L
+        lastEnemySeenMs = 0L
+        lastExploreProbeMs = 0L
+        pendingNewMapReset = true
     }
 
     fun requestCooldownBreak(nowMs: Long, durationMs: Long) {
@@ -86,16 +108,25 @@ class MasterFsm(
         humanizerBreakMs: Long
     ): BotCommand {
         val now = vision.timestampMs
-
-        // 1. High-priority global overrides
-        if (vision.hud.isDarkLoading) {
-            transitionTo(GameState.LOADING, now)
-            return BotCommand(GameState.LOADING, note = "Loading screen")
+        val hud = vision.hud
+        val enemyNow = hasEnemies(vision)
+        if (enemyNow) {
+            lastEnemySeenMs = now
+        }
+        if (hud.inDungeon || vision.minimap.minimapVisible) {
+            hasSeenDungeonThisSession = true
         }
 
-        if (vision.hud.isDeathScreenLikely) {
+        // 1. High-priority global overrides
+        if (hud.isDarkLoading) {
+            pendingNewMapReset = true
+            transitionTo(GameState.LOADING, now)
+            return BotCommand(GameState.LOADING, note = "Loading new map...")
+        }
+
+        // Death recovery ONLY outside Town (never falsely trigger in Chillstead!)
+        if (hud.isDeathScreenLikely && !hud.inTown) {
             transitionTo(GameState.DEATH_RECOVERY, now)
-            // Strictly tap Return-to-Town only (Gem Revive is hard-blocked in MultiTouchController)
             return BotCommand(
                 state = GameState.DEATH_RECOVERY,
                 tapTarget = config.controls.deathReturnTown,
@@ -103,14 +134,47 @@ class MasterFsm(
             )
         }
 
-        // 2. If exiting LOADING, determine whether we are in dungeon or town
+        // Boss intro cutscene / modal dialog inside dungeon: hold still safely without resetting run
+        if (hud.inCutsceneOrMenu && !hud.inTown && !hud.inDungeon && hasSeenDungeonThisSession &&
+            (currentState == GameState.DUNGEON_EXPLORE || currentState == GameState.DUNGEON_COMBAT)
+        ) {
+            return BotCommand(currentState, note = "Cutscene/Menu pause (holding)")
+        }
+
+        // Seamless start-anywhere: if user pressed RUN while already inside a dungeon, jump straight in!
+        if ((currentState == GameState.TOWN || currentState == GameState.MAP_SELECT) &&
+            hud.inDungeon && !hud.inTown
+        ) {
+            val triggerReset = pendingNewMapReset
+            pendingNewMapReset = false
+            val next = if (enemyNow) GameState.DUNGEON_COMBAT else GameState.DUNGEON_EXPLORE
+            transitionTo(next, now)
+            val cmd = if (next == GameState.DUNGEON_COMBAT) {
+                handleCombat(vision, combatActionProvider)
+            } else {
+                handleExplore(vision)
+            }
+            return cmd.copy(newMapEntered = triggerReset)
+        }
+
+        // 2. If exiting LOADING, detect freshly rendered map and sync to dungeon or town
         if (currentState == GameState.LOADING) {
             val next = when {
-                vision.hud.enemyRedDensity >= ENEMY_COMBAT_THRESHOLD -> GameState.DUNGEON_COMBAT
-                vision.minimap.minimapVisible -> GameState.DUNGEON_EXPLORE
+                hud.inTown -> GameState.TOWN
+                enemyNow -> GameState.DUNGEON_COMBAT
+                hud.inDungeon || vision.minimap.minimapVisible -> GameState.DUNGEON_EXPLORE
                 else -> GameState.TOWN
             }
             transitionTo(next, now)
+            if (next == GameState.DUNGEON_EXPLORE || next == GameState.DUNGEON_COMBAT) {
+                pendingNewMapReset = false
+                val cmd = if (next == GameState.DUNGEON_COMBAT) {
+                    handleCombat(vision, combatActionProvider)
+                } else {
+                    handleExplore(vision)
+                }
+                return cmd.copy(newMapEntered = true)
+            }
         }
 
         // 3. State execution
@@ -124,16 +188,32 @@ class MasterFsm(
             GameState.DUNGEON_EXPLORE -> handleExplore(vision)
             GameState.STAGE_CLEAR -> handleStageClear(now)
             GameState.DEATH_RECOVERY -> {
-                if (vision.hud.hpRatio > 0.5f) {
+                if (hud.inTown || hud.hpRatio > 0.5f) {
                     transitionTo(GameState.TOWN, now)
                 }
-                BotCommand(GameState.DEATH_RECOVERY, tapTarget = config.controls.deathReturnTown, note = "Returning to town")
+                BotCommand(
+                    GameState.DEATH_RECOVERY,
+                    tapTarget = config.controls.deathReturnTown,
+                    note = "Returning to town"
+                )
             }
             else -> {
                 transitionTo(GameState.TOWN, now)
                 BotCommand(GameState.TOWN, note = "Fallback to town")
             }
         }
+    }
+
+    private fun hasEnemies(vision: VisionSnapshot): Boolean {
+        return vision.enemy.detected ||
+            vision.hud.bossBarRatio >= 0.025f ||
+            vision.hud.enemyRedDensity >= ENEMY_COMBAT_THRESHOLD
+    }
+
+    private fun isCombatClear(vision: VisionSnapshot): Boolean {
+        return !vision.enemy.detected &&
+            vision.hud.bossBarRatio < 0.015f &&
+            vision.hud.enemyRedDensity < ENEMY_CLEAR_THRESHOLD
     }
 
     private fun handleCooldownBreak(now: Long, thermalCooldownRequested: Boolean): BotCommand {
@@ -179,7 +259,6 @@ class MasterFsm(
     }
 
     private fun handleBagCleanup(now: Long): BotCommand {
-        // Conservative timed sequence using SKP bulk-rarity dismantle (White/Blue only by default)
         if (now - bagStepTsMs < 1100L) {
             return BotCommand(GameState.BAG_CLEANUP, note = "Bag cleanup wait step=$bagStepIndex")
         }
@@ -222,7 +301,11 @@ class MasterFsm(
             else -> {
                 currentMapIdx++
                 transitionTo(GameState.DUNGEON_EXPLORE, now)
-                BotCommand(GameState.DUNGEON_EXPLORE, note = "Entered dungeon")
+                BotCommand(
+                    GameState.DUNGEON_EXPLORE,
+                    note = "Entered dungeon (learning new map)",
+                    newMapEntered = true
+                )
             }
         }
     }
@@ -232,30 +315,37 @@ class MasterFsm(
         combatActionProvider: () -> CombatAction
     ): BotCommand {
         val now = vision.timestampMs
-        if (vision.hud.enemyRedDensity < ENEMY_CLEAR_THRESHOLD && now - stateEnteredMs > 800L) {
+        val sinceLastEnemy = now - lastEnemySeenMs
+        if (isCombatClear(vision) && now - stateEnteredMs > 800L && sinceLastEnemy >= COMBAT_HYSTERESIS_MS) {
             return if (vision.bestLoot != null) {
                 lootStartedMs = now
                 transitionTo(GameState.LOOT_PICKUP, now)
-                handleLootPickup(vision)
+                handleLootPickup(vision).copy(combatJustCleared = true)
             } else {
                 transitionTo(GameState.DUNGEON_EXPLORE, now)
-                handleExplore(vision)
+                handleExplore(vision).copy(combatJustCleared = true)
             }
         }
 
         val action = combatActionProvider()
+        val enemyTag = when {
+            vision.enemy.bossBarActive -> "BOSS"
+            vision.enemy.enemyCount > 0 -> "Mobs:${vision.enemy.enemyCount}"
+            vision.enemy.damageTriggered -> "Counter!"
+            else -> "Engage"
+        }
         return BotCommand(
             state = GameState.DUNGEON_COMBAT,
             joyDx = action.joyDx,
             joyDy = action.joyDy,
             policyButtons = action.buttonFlags,
-            note = "IL Combat cls=${action.joyClass} conf=${"%.2f".format(action.joyConfidence)}"
+            note = "Combat[$enemyTag] M#${vision.minimap.mapGenerationId} cls=${action.joyClass}"
         )
     }
 
     private fun handleLootPickup(vision: VisionSnapshot): BotCommand {
         val now = vision.timestampMs
-        if (vision.hud.enemyRedDensity >= ENEMY_COMBAT_THRESHOLD) {
+        if (hasEnemies(vision)) {
             transitionTo(GameState.DUNGEON_COMBAT, now)
             return BotCommand(GameState.DUNGEON_COMBAT, note = "Enemies appeared during loot")
         }
@@ -277,7 +367,7 @@ class MasterFsm(
 
     private fun handleExplore(vision: VisionSnapshot): BotCommand {
         val now = vision.timestampMs
-        if (vision.hud.enemyRedDensity >= ENEMY_COMBAT_THRESHOLD) {
+        if (hasEnemies(vision)) {
             transitionTo(GameState.DUNGEON_COMBAT, now)
             return BotCommand(GameState.DUNGEON_COMBAT, note = "Enemy spotted -> Combat")
         }
@@ -288,8 +378,13 @@ class MasterFsm(
             return handleLootPickup(vision)
         }
 
+        if (vision.hud.inTown) {
+            transitionTo(GameState.TOWN, now)
+            return BotCommand(GameState.TOWN, note = "Back in Chillstead Town")
+        }
+
         val nav = vision.minimap
-        if (!nav.minimapVisible && now - stateEnteredMs > 4000L) {
+        if (!nav.minimapVisible && !vision.hud.inDungeon && now - stateEnteredMs > 4500L) {
             completedRuns++
             runsSinceLastBagCheck++
             transitionTo(GameState.STAGE_CLEAR, now)
@@ -300,12 +395,25 @@ class MasterFsm(
             )
         }
 
+        // Proactive skirmish probe while exploring new corridors:
+        // In SKP, undamaged monsters often hide HP bars until first hit — pulsing Attack on Pointer 1
+        // while Pointer 0 follows the minimap corridor immediately aggros & exposes mobs!
+        val probeButtons = BooleanArray(7)
+        if (nav.minimapVisible &&
+            nav.targetType != NavTargetType.PORTAL &&
+            now - lastExploreProbeMs >= EXPLORE_PROBE_ATTACK_MS
+        ) {
+            probeButtons[0] = true
+            lastExploreProbeMs = now
+        }
+
         return BotCommand(
             state = GameState.DUNGEON_EXPLORE,
             joyDx = nav.dirX,
             joyDy = nav.dirY,
+            policyButtons = probeButtons,
             tapInteract = nav.targetType == NavTargetType.PORTAL,
-            note = "Explore -> ${nav.targetType.name}"
+            note = "Map#${nav.mapGenerationId} ${nav.targetType.name} C:${nav.exploredCells} F:${nav.frontierCount}"
         )
     }
 
@@ -331,5 +439,7 @@ class MasterFsm(
     companion object {
         const val ENEMY_COMBAT_THRESHOLD = 0.0025f
         const val ENEMY_CLEAR_THRESHOLD = 0.0008f
+        const val COMBAT_HYSTERESIS_MS = 1400L
+        const val EXPLORE_PROBE_ATTACK_MS = 550L
     }
 }

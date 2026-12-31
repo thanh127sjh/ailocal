@@ -64,4 +64,18 @@ class TouchCoordinateMapperTest {
         assertEquals(0, encoded.buttons[1]) // skill1
         assertEquals(1, encoded.buttons[2]) // skill2
     }
+
+    @Test
+    fun encodesDynamicFloatingJoystickAnchor() {
+        val controls = ControlsConfig()
+        val anchor = NormPoint(0.22f, 0.80f)
+        val dragLeft = NormPoint(anchor.x - controls.joystick.radius * 0.9f, anchor.y)
+        val encoded = TouchCoordinateMapper.encodeActiveFingers(
+            listOf(dragLeft),
+            controls,
+            floatingJoyAnchor = anchor
+        )
+        assertEquals(9, encoded.joyClass) // 180 deg Left
+        assertTrue(encoded.joyDx < -0.9f)
+    }
 }
